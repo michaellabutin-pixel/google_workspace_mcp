@@ -243,9 +243,10 @@ For parameters: [references/contacts.md](references/contacts.md)
 
 | Task | Tool |
 |------|------|
-| List spaces | `list_spaces` (`page_token`) |
+| List spaces | `list_spaces` (`page_token`, `active_since`, `max_spaces`) |
 | List a space's members | `list_spaces` (`space_id`) |
-| Get messages | `get_messages` |
+| Get messages | `get_messages` (`max_messages`) |
+| Get my own Chat user ID | `get_my_chat_user` |
 | Search messages | `search_messages` |
 | Send message | `send_message` |
 | Edit a message already sent | `send_message` (`message_name`) |

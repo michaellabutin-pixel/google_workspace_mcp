@@ -21,6 +21,12 @@ from core.file_limits import FileTooLargeError, download_http_url_bytes
 from core.gcs_attachment_storage import gcs_files_enabled
 from core.server import server
 from core.utils import TransientNetworkError, UserInputError, handle_http_errors
+from gchat.fork_helpers import (
+    chat_user_from_person,
+    filter_and_sort_spaces,
+    parse_rfc3339,
+    sender_and_mention_lines,
+)
 from gchat.chat_helpers import (
     _execute_chat_request,
     _extract_rich_links,
@@ -73,6 +79,8 @@ async def list_spaces(
     space_type: str = "all",  # "all", "room", "dm"
     space_id: Optional[str] = None,
     page_token: Optional[str] = None,
+    active_since: Optional[str] = None,
+    max_spaces: int = 0,
 ) -> str:
     """
     Lists Google Chat spaces (rooms and direct messages) accessible to the user,
@@ -84,6 +92,16 @@ async def list_spaces(
             invite state.
         page_token: Token for the next page of spaces, taken from a previous
             response. Keep all other arguments unchanged. Not used with space_id.
+        active_since: Fork addition. RFC 3339 timestamp (no offset = UTC), e.g.
+            "2026-12-07T10:00:00Z". Reads ALL pages and keeps only spaces whose
+            lastActiveTime is at or after it (client-side: the Chat API cannot
+            filter on it), sorted by lastActiveTime, newest first. Spaces without
+            lastActiveTime are dropped.
+        max_spaces: Fork addition. 0 (default) = upstream behaviour: one page per
+            call. > 0 = follow nextPageToken automatically until this many spaces
+            were read from the API (then a "Next page token" line is returned),
+            and sort the result by lastActiveTime. With active_since and
+            max_spaces = 0 all pages are read.
 
     Returns:
         str: A formatted list of Google Chat spaces, or of the members of space_id.
@@ -107,18 +125,36 @@ async def list_spaces(
     elif space_type == "dm":
         filter_param = 'spaceType = "DIRECT_MESSAGE"'
 
-    request_params = {"pageSize": page_size}
-    if filter_param:
-        request_params["filter"] = filter_param
-    if page_token:
-        request_params["pageToken"] = page_token
+    since_dt = parse_rfc3339(active_since) if active_since else None
+    max_spaces = max(max_spaces, 0)
+    walk = since_dt is not None or max_spaces > 0
 
-    response = await asyncio.to_thread(
-        chat_service.spaces().list(**request_params).execute
-    )
+    spaces: List[dict] = []
+    next_page_token = page_token
+    while True:
+        request_params = {"pageSize": page_size}
+        if walk and max_spaces > 0:
+            # Ask only for what is still needed so the returned token is exact.
+            request_params["pageSize"] = max(
+                1, min(page_size, max_spaces - len(spaces))
+            )
+        if filter_param:
+            request_params["filter"] = filter_param
+        if next_page_token:
+            request_params["pageToken"] = next_page_token
 
-    spaces = response.get("spaces", [])
-    next_page_token = response.get("nextPageToken")
+        response = await asyncio.to_thread(
+            chat_service.spaces().list(**request_params).execute
+        )
+        spaces.extend(response.get("spaces", []))
+        next_page_token = response.get("nextPageToken")
+        if not walk or not next_page_token:
+            break
+        if max_spaces > 0 and len(spaces) >= max_spaces:
+            break
+
+    if walk:
+        spaces = filter_and_sort_spaces(spaces, since_dt)
     if not spaces:
         if next_page_token:
             return (
@@ -137,7 +173,11 @@ async def list_spaces(
         space_id = space.get("name", "")
         space_name = space_labels[space.get("name")]
         space_type_actual = space.get("spaceType", "UNKNOWN")
-        output.append(f"- {space_name} (ID: {space_id}, Type: {space_type_actual})")
+        last_active = space.get("lastActiveTime")
+        active_suffix = f", lastActiveTime: {last_active}" if last_active else ""
+        output.append(
+            f"- {space_name} (ID: {space_id}, Type: {space_type_actual}{active_suffix})"
+        )
 
     if next_page_token:
         output.append(f"Next page token: {next_page_token}")
@@ -173,6 +213,7 @@ async def get_messages(
     order_by: str = "createTime desc",
     message_filter: Optional[str] = None,
     page_token: Optional[str] = None,
+    max_messages: int = 0,
 ) -> str:
     """
     Retrieves messages from a Google Chat space.
@@ -185,6 +226,9 @@ async def get_messages(
                           'createTime > "2026-03-18T00:00:00-03:00" AND createTime < "2026-03-19T00:00:00-03:00"'
                           'thread.name = spaces/X/threads/Y'
         page_token: Token for the next page, taken from a previous response. Keep all other arguments unchanged.
+        max_messages: Fork addition. 0 (default) = upstream behaviour: one page per
+            call. > 0 = follow nextPageToken automatically until this many messages
+            were collected (then a "Next page token" line lets you continue).
 
     Returns:
         str: Formatted messages from the specified space. When more messages
@@ -203,17 +247,27 @@ async def get_messages(
     space_name = space_labels[space_info.get("name")]
 
     # Get messages
-    list_params = {"parent": space_id, "pageSize": page_size, "orderBy": order_by}
-    if message_filter is not None:
-        list_params["filter"] = message_filter
-    if page_token:
-        list_params["pageToken"] = page_token
-    response = await asyncio.to_thread(
-        chat_service.spaces().messages().list(**list_params).execute
-    )
-
-    messages = response.get("messages", [])
-    next_page_token = response.get("nextPageToken")
+    max_messages = max(max_messages, 0)
+    messages: List[dict] = []
+    next_page_token = page_token
+    while True:
+        list_params = {"parent": space_id, "pageSize": page_size, "orderBy": order_by}
+        if max_messages > 0:
+            # Ask only for what is still needed so the returned token is exact.
+            list_params["pageSize"] = max(
+                1, min(page_size, max_messages - len(messages))
+            )
+        if message_filter is not None:
+            list_params["filter"] = message_filter
+        if next_page_token:
+            list_params["pageToken"] = next_page_token
+        response = await asyncio.to_thread(
+            chat_service.spaces().messages().list(**list_params).execute
+        )
+        messages.extend(response.get("messages", []))
+        next_page_token = response.get("nextPageToken")
+        if max_messages <= 0 or not next_page_token or len(messages) >= max_messages:
+            break
     if not messages:
         if next_page_token:
             return (
@@ -268,10 +322,12 @@ async def get_messages(
                 output.append(
                     f"  Use download_chat_attachment(message_id='{msg_name}', attachment_index={idx}) to download"
                 )
-        # Show thread info if this is a threaded reply
+        # Fork: thread for every threaded message (upstream: replies only),
+        # sender users/{id} and USER_MENTION annotations.
         thread = msg.get("thread", {})
-        if msg.get("threadReply") and thread.get("name"):
+        if thread.get("name"):
             output.append(f"  [thread: {thread['name']}]")
+        output.extend(sender_and_mention_lines(msg))
         # Show emoji reactions
         reactions = msg.get("emojiReactionSummaries", [])
         if reactions:
@@ -290,6 +346,43 @@ async def get_messages(
     if next_page_token:
         output.append(f"Next page token: {next_page_token}")
     return "\n".join(output)
+
+
+@server.tool(
+    title="Get My Chat User",
+    annotations=ToolAnnotations(
+        readOnlyHint=True,
+        destructiveHint=False,
+        idempotentHint=True,
+        openWorldHint=True,
+    ),
+)
+@require_google_service("people", "contacts_read")
+@handle_http_errors("get_my_chat_user", service_type="people")
+async def get_my_chat_user(service, user_google_email: str) -> str:
+    """
+    Returns the authenticated user's own Google Chat user ID (``users/{id}``).
+
+    Use it to detect mentions of the user: a message mentions the user when one of its
+    ``[mentions: ...]`` entries in get_messages output equals this ``users/{id}`` (or
+    ``users/all``), and messages sent by the user carry it in ``[sender: ...]``.
+
+    Returns:
+        str: The user's Chat user ID, display name and email.
+    """
+    logger.info(f"[get_my_chat_user] Email={user_google_email}")
+
+    person = await asyncio.to_thread(
+        service.people()
+        .get(resourceName="people/me", personFields="names,emailAddresses")
+        .execute
+    )
+    info = chat_user_from_person(person)
+    return (
+        f"My Chat user: {info['chat_user']}\n"
+        f"Display name: {info['display_name'] or 'unknown'}\n"
+        f"Email: {info['email'] or user_google_email}"
+    )
 
 
 @server.tool(
