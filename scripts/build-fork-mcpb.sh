@@ -27,6 +27,8 @@ c = m["server"]["mcp_config"]
 env, args = c["env"], c["args"]
 assert env.get("WORKSPACE_MCP_TOOLS") == "chat", "WORKSPACE_MCP_TOOLS must be chat"
 assert env.get("WORKSPACE_MCP_READ_ONLY") == "true", "WORKSPACE_MCP_READ_ONLY must be true"
+assert env.get("WORKSPACE_MCP_DISABLED_TOOLS") == "download_chat_attachment", "download_chat_attachment must be disabled"
+assert not any(k.startswith("GOOGLE_PSE") for k in env), "GOOGLE_PSE_* must not be in env"
 assert not any(a.startswith("--permissions") or a in ("--read-only", "--tools") for a in args), \
     "do not combine CLI flags with the env pinning"
 PY

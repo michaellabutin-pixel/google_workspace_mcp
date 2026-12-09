@@ -3,12 +3,13 @@
 Extension: `workspace-mcp-chat-ro-fork` v`2.10.0-fork.1` (display name
 "Google Workspace MCP - Chat read-only (fork KAN-46)"). Base: upstream v2.10.0 + KAN-45.
 Mode: Google Chat only, read-only. This is pinned in `manifest.json`
-(`WORKSPACE_MCP_TOOLS=chat`, `WORKSPACE_MCP_READ_ONLY=true`); you do not set it yourself.
-The extension has a different name from the old one, so both can be installed side by side;
-this makes rollback a toggle. Keep only ONE of them enabled.
+(`WORKSPACE_MCP_TOOLS=chat`, `WORKSPACE_MCP_READ_ONLY=true`, `WORKSPACE_MCP_DISABLED_TOOLS=download_chat_attachment`);
+you do not set it yourself. The extension has a different name from the old one, so both can be
+installed side by side; this makes rollback a toggle. Keep only ONE of them enabled.
 
-File: `<scratch>/mcpb/workspace-mcp-chat-ro-fork-2.10.0-fork.1.mcpb` (path and SHA-256 are in the
-KAN-46 report). Rebuild: `scripts/build-fork-mcpb.sh <out-dir>` from a clean checkout.
+File: `/Users/mike/Documents/workspace-mcp-fork/dist-mcpb/workspace-mcp-chat-ro-fork-2.10.0-fork.1.mcpb`
+(expected SHA-256: see the KAN-46 report / Jira comment). Rebuild: `scripts/build-fork-mcpb.sh <out-dir>`
+from a clean checkout.
 
 ## OAuth client: where the credentials come from
 
@@ -21,34 +22,51 @@ Redirect URI default `http://localhost:8000/oauth2callback` (keep it as it was i
 
 ## Steps
 
-1. **Disable the old extension.** Claude Desktop > Settings > Extensions > "Google Workspace MCP"
-   (v1.23.1-2) > turn the toggle off (do NOT uninstall yet: it is your rollback). Write down its
-   current settings (Client ID, redirect URI, email) before you do.
-2. **Install the new one.** Double-click the `.mcpb` (or drag it into Settings > Extensions) >
-   Install. First start is slow: `uv` downloads Python >= 3.11 and dependencies (needs network).
-3. **Fill in the settings.** `User Google Email` = your address (required in this build),
-   `Google OAuth Client ID` / `Client Secret` = the values from the old extension, leave the rest
-   at defaults. Enable the extension.
-4. **Enable the People API** in the same Google Cloud project as the OAuth client: Cloud Console >
+1. **Verify the file.** `shasum -a 256 /Users/mike/Documents/workspace-mcp-fork/dist-mcpb/workspace-mcp-chat-ro-fork-2.10.0-fork.1.mcpb`
+   must equal the SHA-256 from the report. If not, stop.
+2. **Disable the old extension.** Claude Desktop > Settings > Extensions > "Google Workspace MCP"
+   (v1.23.1-2) > toggle off (do NOT uninstall: it is your rollback). Write down its Client ID,
+   redirect URI and email.
+3. **MANDATORY, before installing or enabling the fork: move the old token aside.** Both extensions
+   use the same token file. If it stays, the fork silently reuses the old token (which may carry
+   WRITE scopes), no consent screen appears, and a later `start_google_auth` can overwrite the old
+   token without a backup. Run (replace `<email>`):
+   ```
+   cd ~/.google_workspace_mcp/credentials
+   ls -l <email>.json                                  # must exist; if not, stop and report
+   mv <email>.json <email>.json.v1.23.1.bak            # do not delete
+   ls -l <email>.json.v1.23.1.bak
+   ```
+4. **Install the new one.** Double-click the `.mcpb` (or drag into Settings > Extensions) > Install.
+   The first start is slow: `uv` downloads Python >= 3.11 and dependencies (needs network).
+5. **Fill in the settings.** `User Google Email` = your address (required), `Google OAuth Client ID`
+   / `Client Secret` = values from the old extension, rest at defaults. Enable the extension.
+6. **Enable the People API** in the same Cloud project as the OAuth client: Cloud Console >
    APIs & Services > Library > "Google People API" > Enable (`get_my_chat_user` uses `people/me`).
-   Google Chat API must be enabled too (it already was for v1.23.1).
-5. **Give consent again.** Scopes changed (new: `chat.memberships.readonly`, `contacts.readonly`).
-   The old token is stored at `~/.google_workspace_mcp/credentials/<your-email>.json` and is shared
-   with the old extension. If the new extension answers with a scope error, or does not ask for
-   consent, move that file aside (`mv` it to a backup, do not delete it), then in a chat ask
-   Claude to run `start_google_auth` for your email, open the link and approve ONLY read-only
-   Chat / contacts scopes. If the consent screen shows any write scope (send, edit, delete),
-   stop and report it.
-6. **Check there are no write tools.** Start a new conversation, open the tools list of the
-   extension (the "+" / connectors menu > the extension). Expected: `list_spaces`,
-   `get_messages`, `search_messages`, `get_my_chat_user`, `download_chat_attachment` (saves an
-   attachment to local disk, does not write to Chat) and `start_google_auth` - 6 tools in total
-   (verified by a stdio `tools/list`). NOT expected: `send_message`, `create_reaction`,
-   or anything from Gmail/Drive/Docs/Calendar/Sheets/Slides/Forms/Tasks. Any such tool = stop, report.
-7. **Manual checks** (from the QA report KAN-45, "Left for PO"), see below.
-8. **Rollback.** Settings > Extensions: disable/uninstall `...chat-ro-fork`, enable the old
-   "Google Workspace MCP" v1.23.1-2. If you moved the credentials file aside in step 5, put the
-   backup back. Nothing else is touched by the fork (it only reads/writes the credentials dir).
+   Google Chat API must stay enabled.
+7. **Consent.** In a conversation ask Claude to run `start_google_auth` for your email, open the link.
+   The consent screen must list ONLY these (Google wording may vary):
+   - Chat: view messages (`chat.messages.readonly`)
+   - Chat: view spaces (`chat.spaces.readonly`)
+   - Chat: view members/memberships (`chat.memberships.readonly`)
+   - Contacts: view (`contacts.readonly`)
+   - Basic: email address (`userinfo.email`), profile (`userinfo.profile`), `openid`
+   If anything else appears (anything that can send, edit, create or delete; Gmail, Drive, Calendar,
+   etc.): STOP, do not approve, report. Note: `chat.memberships.readonly` and `contacts.readonly`
+   go beyond the literal AC2 list (messages + spaces); they come from KAN-45, are read-only, and
+   TL accepted them.
+8. **Check there are no write tools.** New conversation, tools list of the extension. Expected exactly
+   5: `list_spaces`, `get_messages`, `search_messages`, `get_my_chat_user`, `start_google_auth`
+   (verified by stdio `tools/list`). NOT expected: `send_message`, `create_reaction`,
+   `download_chat_attachment`, or anything from other Google services. Any such tool = stop, report.
+   Also check `list_spaces` answers without you giving an email.
+9. **Manual checks** (from the KAN-45 QA report, "Left for PO"), below.
+10. **Rollback.** Settings > Extensions: disable/uninstall the fork. Then restore the old token:
+    ```
+    cd ~/.google_workspace_mcp/credentials
+    mv <email>.json.v1.23.1.bak <email>.json      # overwrites the fork's token; losing it is fine
+    ```
+    Then enable the old "Google Workspace MCP" v1.23.1-2.
 
 ## Manual checks (Left for PO, KAN-45 QA report)
 

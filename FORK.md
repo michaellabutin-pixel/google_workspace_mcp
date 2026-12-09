@@ -75,7 +75,8 @@ Full suite on untouched `v2.10.0`: 29 failures, all in `tests/gcontacts/test_con
 KAN-46 (branch `feature/KAN-46-mcpb-build`): `manifest.json` is the fork manifest
 (`name` `workspace-mcp-chat-ro-fork`, version `2.10.0-fork.1`, env `WORKSPACE_MCP_TOOLS=chat` +
 `WORKSPACE_MCP_READ_ONLY=true`; no `--permissions` arg, the two ways are not combined;
-`USER_GOOGLE_EMAIL` is `required`). Build from a clean, committed tree:
+`USER_GOOGLE_EMAIL` is `required`; `WORKSPACE_MCP_DISABLED_TOOLS=download_chat_attachment`; `uv run --frozen`;
+no `GOOGLE_PSE_*`). Build from a clean, committed tree:
 
 ```
 scripts/build-fork-mcpb.sh /some/output/dir     # default ./dist-mcpb (git-ignored)
@@ -86,6 +87,9 @@ honours `.mcpbignore`, and fails if the archive contains `.venv`, `.git`, `tests
 `client_secret*.json`, keys or token files. It contains no secrets: v2.10.0 has no
 `client_secret.json` in the repo; the OAuth client id/secret come from the extension settings.
 `.mcpb` bundles source only; `uv` resolves dependencies on the user's machine at first start.
+Reproducibility is by archive CONTENT, not by zip hash: a rebuild from the same commit has a different
+SHA-256 (timestamps in the zip) but identical files; compare by unzipping and `diff -r`. The SHA-256 only
+identifies the exact file handed to the PO.
 Install and rollback steps for the PO: `INSTALL-PO.md`.
 
 ## Breaking changes v1.23.1 -> v2.10.0 for the PO's installation

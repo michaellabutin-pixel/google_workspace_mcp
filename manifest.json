@@ -20,6 +20,7 @@
       "command": "uv",
       "args": [
         "run",
+        "--frozen",
         "--directory",
         "${__dirname}",
         "python",
@@ -36,17 +37,16 @@
         "WORKSPACE_MCP_PORT": "${user_config.WORKSPACE_MCP_PORT}",
         "WORKSPACE_EXTERNAL_URL": "${user_config.WORKSPACE_EXTERNAL_URL}",
         "OAUTHLIB_INSECURE_TRANSPORT": "${user_config.OAUTHLIB_INSECURE_TRANSPORT}",
-        "GOOGLE_PSE_API_KEY": "${user_config.GOOGLE_PSE_API_KEY}",
-        "GOOGLE_PSE_ENGINE_ID": "${user_config.GOOGLE_PSE_ENGINE_ID}",
         "WORKSPACE_MCP_TOOLS": "chat",
-        "WORKSPACE_MCP_READ_ONLY": "true"
+        "WORKSPACE_MCP_READ_ONLY": "true",
+        "WORKSPACE_MCP_DISABLED_TOOLS": "download_chat_attachment"
       }
     }
   },
   "tools": [
     {
       "name": "google_chat",
-      "description": "Read Google Chat through AI: list spaces (with active_since), get messages (sender, mentions), search messages, get_my_chat_user. Read-only."
+      "description": "Read Google Chat through AI: list spaces (with active_since), get messages (sender, mentions), search messages, get_my_chat_user. Read-only; attachment download disabled."
     }
   ],
   "tools_generated": true,
@@ -125,18 +125,6 @@
       "description": "Allow OAuth over HTTP for development (enable for development only)",
       "required": false,
       "default": true
-    },
-    "GOOGLE_PSE_API_KEY": {
-      "type": "string",
-      "title": "Google Custom Search API Key",
-      "description": "API key for Google Programmable Search Engine (Custom Search JSON API)",
-      "required": false
-    },
-    "GOOGLE_PSE_ENGINE_ID": {
-      "type": "string",
-      "title": "Google Custom Search Engine ID",
-      "description": "Programmable Search Engine ID (cx parameter) from Google Custom Search Engine Control Panel",
-      "required": false
     }
   },
   "keywords": [
