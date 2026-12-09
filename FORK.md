@@ -72,23 +72,21 @@ Full suite on untouched `v2.10.0`: 29 failures, all in `tests/gcontacts/test_con
 
 ## Building the `.mcpb`
 
-`manifest.json` (manifest_version 0.4, `server.type: uv`, entry `main.py`, runs
-`uv run --directory ${__dirname} python main.py`) and `.mcpbignore` are in the repo. There is NO
-pack script in the repo (`.mcpbignore` mentions `mcpb-safe-pack.sh`, which does not exist at this tag).
-Pack only tracked files from a clean export, with the MCPB CLI (`@anthropic-ai/mcpb`):
+KAN-46 (branch `feature/KAN-46-mcpb-build`): `manifest.json` is the fork manifest
+(`name` `workspace-mcp-chat-ro-fork`, version `2.10.0-fork.1`, env `WORKSPACE_MCP_TOOLS=chat` +
+`WORKSPACE_MCP_READ_ONLY=true`; no `--permissions` arg, the two ways are not combined;
+`USER_GOOGLE_EMAIL` is `required`). Build from a clean, committed tree:
 
 ```
-rm -rf /tmp/mcpb-src && mkdir /tmp/mcpb-src
-git archive HEAD | tar -x -C /tmp/mcpb-src
-npx @anthropic-ai/mcpb pack /tmp/mcpb-src workspace-mcp-fork.mcpb
+scripts/build-fork-mcpb.sh /some/output/dir     # default ./dist-mcpb (git-ignored)
 ```
 
-Not run in KAN-45 (build, version bump of `manifest.json`, e.g. `2.10.0-kan45.1`, and install
-are KAN-46 / T3). The MCP server env/args come from `manifest.json`; to expose only Chat
-read-only without CLI args use env (read by `main.py`): `WORKSPACE_MCP_TOOLS=chat` and
-`WORKSPACE_MCP_READ_ONLY=true`, or `--permissions chat:readonly` as an argument (mutually
-exclusive with `--read-only`/`--tools`). `chat:readonly` = `chat.messages.readonly`,
-`chat.spaces.readonly`, `chat.memberships.readonly`, `contacts.readonly`.
+The script packs a `git archive HEAD` export with `@anthropic-ai/mcpb` (pinned, `MCPB_VERSION`),
+honours `.mcpbignore`, and fails if the archive contains `.venv`, `.git`, `tests`, `.env*`,
+`client_secret*.json`, keys or token files. It contains no secrets: v2.10.0 has no
+`client_secret.json` in the repo; the OAuth client id/secret come from the extension settings.
+`.mcpb` bundles source only; `uv` resolves dependencies on the user's machine at first start.
+Install and rollback steps for the PO: `INSTALL-PO.md`.
 
 ## Breaking changes v1.23.1 -> v2.10.0 for the PO's installation
 

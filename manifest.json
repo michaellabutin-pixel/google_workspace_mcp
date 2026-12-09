@@ -1,10 +1,10 @@
 {
   "manifest_version": "0.4",
-  "name": "workspace-mcp",
-  "display_name": "Google Workspace MCP",
-  "version": "2.10.0",
-  "description": "Full natural language control over Google Calendar, Drive, Gmail, Docs, Sheets, Slides, Forms, Tasks, Chat and Custom Search through all MCP clients, AI assistants and developer tools",
-  "long_description": "A production-ready MCP server that integrates all major Google Workspace services with AI assistants. Includes Google PSE integration for custom web searches.",
+  "name": "workspace-mcp-chat-ro-fork",
+  "display_name": "Google Workspace MCP - Chat read-only (fork KAN-46)",
+  "version": "2.10.0-fork.1",
+  "description": "Fork of Google Workspace MCP v2.10.0 (KAN-45/KAN-46): Google Chat only, read-only. Adds list_spaces active_since, message sender/mentions output, get_my_chat_user.",
+  "long_description": "Fork of taylorwilsdon/google_workspace_mcp v2.10.0 with Chat completeness patch. The server is pinned to Chat and read-only via env (WORKSPACE_MCP_TOOLS=chat, WORKSPACE_MCP_READ_ONLY=true): no write tools are registered and only read-only Google scopes are requested.",
   "author": {
     "name": "Taylor Wilsdon",
     "email": "taylor@taylorwilsdon.com",
@@ -37,50 +37,16 @@
         "WORKSPACE_EXTERNAL_URL": "${user_config.WORKSPACE_EXTERNAL_URL}",
         "OAUTHLIB_INSECURE_TRANSPORT": "${user_config.OAUTHLIB_INSECURE_TRANSPORT}",
         "GOOGLE_PSE_API_KEY": "${user_config.GOOGLE_PSE_API_KEY}",
-        "GOOGLE_PSE_ENGINE_ID": "${user_config.GOOGLE_PSE_ENGINE_ID}"
+        "GOOGLE_PSE_ENGINE_ID": "${user_config.GOOGLE_PSE_ENGINE_ID}",
+        "WORKSPACE_MCP_TOOLS": "chat",
+        "WORKSPACE_MCP_READ_ONLY": "true"
       }
     }
   },
   "tools": [
     {
-      "name": "google_calendar",
-      "description": "Manage Google Calendar through AI with full calendar and event capability"
-    },
-    {
-      "name": "google_drive",
-      "description": "Manage Google Drive through AI with full search, list and create capability"
-    },
-    {
-      "name": "gmail",
-      "description": "Manage Gmail through AI with support for search, draft, send, respond and more"
-    },
-    {
-      "name": "google_docs",
-      "description": "Manage Google Docs through AI with support for search, extraction, creation, structured editing, named ranges, layout and section formatting, headers/footers, rich styling, and atomic batch document generation"
-    },
-    {
-      "name": "google_sheets",
-      "description": "Manage Google Sheets through AI with support for read, write, modify and create"
-    },
-    {
-      "name": "google_slides",
-      "description": "Manage Google Slides through AI with support for creation, modification and presentation management"
-    },
-    {
-      "name": "google_forms",
-      "description": "Manage Google Forms through AI with support for creation, retrieval, publishing, response management and more"
-    },
-    {
       "name": "google_chat",
-      "description": "Manage Google Chat through AI with support for space and DM list, get, send and search messages"
-    },
-    {
-      "name": "google_tasks",
-      "description": "Manage Google Tasks through AI with support for task creation, management, and organization"
-    },
-    {
-      "name": "google_custom_search",
-      "description": "Perform custom web searches through AI using Google Programmable Search Engine with site-specific and filtered search capabilities"
+      "description": "Read Google Chat through AI: list spaces (with active_since), get messages (sender, mentions), search messages, get_my_chat_user. Read-only."
     }
   ],
   "tools_generated": true,
@@ -111,8 +77,8 @@
     "USER_GOOGLE_EMAIL": {
       "type": "string",
       "title": "User Google Email",
-      "description": "Optional default email for legacy OAuth 2.0 authentication flows. If set, the LLM won't need to specify your email when calling start_google_auth. Ignored when OAuth 2.1 is enabled.",
-      "required": false
+      "description": "Your Google account email (used as default for the legacy OAuth 2.0 flow, so the model does not have to ask for it). Required for this fork.",
+      "required": true
     },
     "GOOGLE_OAUTH_REDIRECT_URI": {
       "type": "string",
@@ -177,22 +143,10 @@
     "google",
     "workspace",
     "mcp",
-    "server",
-    "calendar",
-    "drive",
-    "docs",
-    "forms",
-    "gmail",
-    "slides",
-    "sheets",
     "chat",
-    "tasks",
-    "search",
-    "custom-search",
-    "programmable-search",
     "oauth",
-    "productivity",
-    "ai-assistant"
+    "fork",
+    "read-only"
   ],
   "privacy_policies": [
     "https://policies.google.com/privacy",

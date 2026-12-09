@@ -1,8 +1,8 @@
 # =============================================================================
 # .mcpbignore - defense-in-depth denylist for mcpb pack
 #
-# IMPORTANT: Always use mcpb-safe-pack.sh instead of bare `mcpb pack`.
-# The script guarantees only git-tracked files are packaged.
+# Fork: use scripts/build-fork-mcpb.sh instead of bare `mcpb pack`
+# (it packs a `git archive` export, i.e. only git-tracked files).
 # This file exists as a safety net in case someone runs `mcpb pack` directly.
 # =============================================================================
 
@@ -22,6 +22,7 @@ dist/
 
 # ---- Environments & tooling ------------------------------------------------
 .env
+.env.*
 .venv
 venv/
 .idea/
