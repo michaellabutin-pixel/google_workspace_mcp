@@ -1,5 +1,10 @@
 <!-- mcp-name: io.github.taylorwilsdon/workspace-mcp -->
 
+> **Fork notice (KAN-45).** This is a fork of
+> [taylorwilsdon/google_workspace_mcp](https://github.com/taylorwilsdon/google_workspace_mcp)
+> (MIT, (c) 2025 Taylor Wilsdon; the original LICENSE is kept unchanged), based on tag
+> `v2.10.0`, with extra Google Chat completeness patches. See [FORK.md](FORK.md).
+
 <div align="center">
 
 # <span style="color:#cad8d9">Google Workspace MCP Server</span> <img src="https://github.com/user-attachments/assets/b89524e4-6e6e-49e6-ba77-00d6df0c6e5c" width="80" align="right" />
