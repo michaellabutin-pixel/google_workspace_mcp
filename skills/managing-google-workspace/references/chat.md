@@ -16,8 +16,8 @@ Lists one page of Google Chat spaces (rooms and direct messages) accessible to t
 | space_type | string | no | "all" | |
 | space_id | string | no | | List this space's members instead: people, apps and groups, with role and pending invites; at most `page_size` are shown. Needs `chat.memberships.readonly` (in the default Chat scopes; not available in service-account mode) |
 | page_token | string | no | | Token from a previous response's `Next page token`. Keep all other parameters unchanged between pages. Not used with `space_id` |
-| active_since | string | no | | Fork (KAN-45). RFC 3339 time (no offset = UTC). Reads all pages, keeps spaces with `lastActiveTime` at or after it, sorted newest first |
-| max_spaces | integer | no | 0 | Fork (KAN-45). 0 = one page per call; > 0 = follow pages automatically up to this many spaces read, sorted by `lastActiveTime` |
+| active_since | string | no | | Fork (KAN-45). RFC 3339 time (no offset = UTC). Reads all pages (use `page_size=1000`), keeps spaces with `lastActiveTime` at or after it, newest first; output reports scanned/matched/skipped counts. Invalid value = input error |
+| max_spaces | integer | no | 0 | Fork (KAN-45). 0 = one page per call; > 0 = follow pages automatically, soft cap (the page reaching it is returned whole), sorted by `lastActiveTime` |
 
 ---
 
@@ -34,7 +34,7 @@ Retrieves one page of messages from a Google Chat space; use the `Next page toke
 | order_by | string | no | "createTime desc" | |
 | message_filter | string | no | | Chat API filter on `createTime` and `thread.name`, e.g. `createTime > "2026-03-18T00:00:00Z"` or `thread.name = spaces/X/threads/Y` |
 | page_token | string | no | | Token from a previous response's `Next page token`. Keep all other parameters unchanged between pages |
-| max_messages | integer | no | 0 | Fork (KAN-45). 0 = one page per call; > 0 = follow pages automatically until this many messages are collected (then `Next page token` continues). Output also shows `[sender: users/ID]`, `[thread: ...]` and `[mentions: users/ID (Name)]` |
+| max_messages | integer | no | 0 | Fork (KAN-45). 0 = one page per call; > 0 = follow pages automatically, soft cap (the page reaching it is returned whole; `Next page token` continues exactly). Output also shows `[sender: users/ID]`, `[thread: ...]` and `[mentions: users/ID (Name)]` |
 
 ### get_my_chat_user
 Fork (KAN-45). Returns your own Chat user ID (`users/ID`) via People API `people/me`, to recognise your id in `[mentions: ...]` and `[sender: ...]` of `get_messages`.

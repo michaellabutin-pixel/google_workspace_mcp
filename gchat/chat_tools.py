@@ -96,12 +96,18 @@ async def list_spaces(
             "2026-12-07T10:00:00Z". Reads ALL pages and keeps only spaces whose
             lastActiveTime is at or after it (client-side: the Chat API cannot
             filter on it), sorted by lastActiveTime, newest first. Spaces without
-            lastActiveTime are dropped.
+            lastActiveTime are dropped; the output says how many were scanned,
+            matched and skipped. Pass page_size=1000 (the API maximum) with
+            active_since to need the fewest requests. Invalid timestamps are
+            rejected with an input error.
         max_spaces: Fork addition. 0 (default) = upstream behaviour: one page per
-            call. > 0 = follow nextPageToken automatically until this many spaces
-            were read from the API (then a "Next page token" line is returned),
-            and sort the result by lastActiveTime. With active_since and
-            max_spaces = 0 all pages are read.
+            call. > 0 = follow nextPageToken automatically and stop after the page
+            that brings the number of spaces read from the API to at least
+            max_spaces (soft cap: up to page_size - 1 more may be returned, because
+            pageSize must stay constant between pages so the token stays valid and
+            exact). Then a "Next page token" line is returned and the result is
+            sorted by lastActiveTime. With active_since and max_spaces = 0 all
+            pages are read. A repeated nextPageToken stops the walk with a warning.
 
     Returns:
         str: A formatted list of Google Chat spaces, or of the members of space_id.
@@ -125,19 +131,28 @@ async def list_spaces(
     elif space_type == "dm":
         filter_param = 'spaceType = "DIRECT_MESSAGE"'
 
-    since_dt = parse_rfc3339(active_since) if active_since else None
+    since_dt = None
+    if active_since:
+        try:
+            since_dt = parse_rfc3339(active_since)
+        except ValueError:
+            raise UserInputError(
+                f"active_since must be an RFC 3339 timestamp such as "
+                f"'2026-12-07T10:00:00Z' or '2026-12-07T10:00:00+03:00', "
+                f"got '{active_since}'."
+            ) from None
     max_spaces = max(max_spaces, 0)
     walk = since_dt is not None or max_spaces > 0
 
     spaces: List[dict] = []
     next_page_token = page_token
+    seen_tokens = {page_token} if page_token else set()
+    pages = 0
+    notes: List[str] = []
     while True:
+        # pageSize stays constant across pages: the Chat API expects the same
+        # parameters with every pageToken.
         request_params = {"pageSize": page_size}
-        if walk and max_spaces > 0:
-            # Ask only for what is still needed so the returned token is exact.
-            request_params["pageSize"] = max(
-                1, min(page_size, max_spaces - len(spaces))
-            )
         if filter_param:
             request_params["filter"] = filter_param
         if next_page_token:
@@ -146,24 +161,43 @@ async def list_spaces(
         response = await asyncio.to_thread(
             chat_service.spaces().list(**request_params).execute
         )
+        pages += 1
         spaces.extend(response.get("spaces", []))
         next_page_token = response.get("nextPageToken")
         if not walk or not next_page_token:
             break
+        if next_page_token in seen_tokens:
+            notes.append(
+                f"WARNING: the API returned the same nextPageToken again after "
+                f"{pages} pages; stopped paging, the list may be incomplete."
+            )
+            next_page_token = None
+            break
+        seen_tokens.add(next_page_token)
         if max_spaces > 0 and len(spaces) >= max_spaces:
             break
 
+    scanned = len(spaces)
+    skipped = 0
     if walk:
-        spaces = filter_and_sort_spaces(spaces, since_dt)
+        spaces, skipped = filter_and_sort_spaces(spaces, since_dt)
+    if since_dt is not None:
+        notes.insert(
+            0,
+            f"Scanned {scanned} spaces, matched {len(spaces)}, "
+            f"skipped {skipped} without lastActiveTime",
+        )
     if not spaces:
         if next_page_token:
-            return (
+            text = (
                 f"No Chat spaces on this page for type '{space_type}', "
                 f"and more pages remain.\nNext page token: {next_page_token}"
             )
-        if page_token:
-            return f"No more Chat spaces for type '{space_type}'."
-        return f"No Chat spaces found for type '{space_type}'."
+        elif page_token:
+            text = f"No more Chat spaces for type '{space_type}'."
+        else:
+            text = f"No Chat spaces found for type '{space_type}'."
+        return "\n".join([text, *notes])
 
     space_labels = await _name_spaces(
         chat_service, people_service, spaces, user_google_email
@@ -179,6 +213,7 @@ async def list_spaces(
             f"- {space_name} (ID: {space_id}, Type: {space_type_actual}{active_suffix})"
         )
 
+    output.extend(notes)
     if next_page_token:
         output.append(f"Next page token: {next_page_token}")
     return "\n".join(output)
@@ -227,8 +262,12 @@ async def get_messages(
                           'thread.name = spaces/X/threads/Y'
         page_token: Token for the next page, taken from a previous response. Keep all other arguments unchanged.
         max_messages: Fork addition. 0 (default) = upstream behaviour: one page per
-            call. > 0 = follow nextPageToken automatically until this many messages
-            were collected (then a "Next page token" line lets you continue).
+            call. > 0 = follow nextPageToken automatically and stop after the page
+            that brings the total to at least max_messages (soft cap: up to
+            page_size - 1 more may be returned, because pageSize must stay constant
+            between pages so the token stays valid and exact). A "Next page token"
+            line lets you continue. A repeated nextPageToken stops the walk with a
+            warning.
 
     Returns:
         str: Formatted messages from the specified space. When more messages
@@ -250,13 +289,13 @@ async def get_messages(
     max_messages = max(max_messages, 0)
     messages: List[dict] = []
     next_page_token = page_token
+    seen_tokens = {page_token} if page_token else set()
+    pages = 0
+    walk_warning: Optional[str] = None
     while True:
+        # pageSize stays constant across pages: the Chat API expects the same
+        # parameters with every pageToken.
         list_params = {"parent": space_id, "pageSize": page_size, "orderBy": order_by}
-        if max_messages > 0:
-            # Ask only for what is still needed so the returned token is exact.
-            list_params["pageSize"] = max(
-                1, min(page_size, max_messages - len(messages))
-            )
         if message_filter is not None:
             list_params["filter"] = message_filter
         if next_page_token:
@@ -264,22 +303,38 @@ async def get_messages(
         response = await asyncio.to_thread(
             chat_service.spaces().messages().list(**list_params).execute
         )
+        pages += 1
         messages.extend(response.get("messages", []))
         next_page_token = response.get("nextPageToken")
-        if max_messages <= 0 or not next_page_token or len(messages) >= max_messages:
+        if max_messages <= 0 or not next_page_token:
+            break
+        if next_page_token in seen_tokens:
+            walk_warning = (
+                f"WARNING: the API returned the same nextPageToken again after "
+                f"{pages} pages; stopped paging, the messages may be incomplete."
+            )
+            next_page_token = None
+            break
+        seen_tokens.add(next_page_token)
+        if len(messages) >= max_messages:
             break
     if not messages:
         if next_page_token:
-            return (
+            text = (
                 f"No messages on this page in space '{space_name}' (ID: {space_id}), "
                 f"and more pages remain.\nNext page token: {next_page_token}"
             )
-        matching = " matching the filter" if message_filter else ""
-        if page_token:
-            return (
+        elif page_token:
+            matching = " matching the filter" if message_filter else ""
+            text = (
                 f"No more messages{matching} in space '{space_name}' (ID: {space_id})."
             )
-        return f"No messages{matching} found in space '{space_name}' (ID: {space_id})."
+        else:
+            matching = " matching the filter" if message_filter else ""
+            text = (
+                f"No messages{matching} found in space '{space_name}' (ID: {space_id})."
+            )
+        return f"{text}\n{walk_warning}" if walk_warning else text
 
     # Pre-resolve unique senders sequentially. The underlying googleapiclient/httplib2
     # service objects are not safe to fan out across worker threads.
@@ -343,6 +398,8 @@ async def get_messages(
             output.append(f"  [reactions: {', '.join(parts)}]")
         output.append(f"  (Message ID: {msg_name})\n")
 
+    if walk_warning:
+        output.append(walk_warning)
     if next_page_token:
         output.append(f"Next page token: {next_page_token}")
     return "\n".join(output)

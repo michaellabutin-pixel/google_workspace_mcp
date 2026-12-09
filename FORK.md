@@ -23,9 +23,17 @@ Code lives in `gchat/fork_helpers.py` (new) plus small edits in `gchat/chat_tool
 
 | Tool | Addition |
 |---|---|
-| `list_spaces` | `active_since` (RFC 3339; no offset = UTC): reads ALL pages, keeps spaces with `lastActiveTime` >= it (client-side; Chat API cannot filter on it), newest first; spaces without `lastActiveTime` dropped. `max_spaces` (default 0): opt-in auto-walk of pages up to N spaces read (then `Next page token` continues); result sorted by `lastActiveTime`. Output lines now end with `lastActiveTime: ...` when present. |
-| `get_messages` | `max_messages` (default 0): opt-in auto-walk, up to N messages, with an exact `Next page token`. Output adds `[sender: users/{id} (HUMAN\|BOT)]`, `[thread: ...]` for every threaded message (upstream: replies only), `[mentions: users/{id} (Name), users/all (@all)]` from USER_MENTION annotations. Message resource name is the existing `(Message ID: spaces/S/messages/M)` line. |
+| `list_spaces` | `active_since` (RFC 3339; no offset = UTC): reads ALL pages, keeps spaces with `lastActiveTime` >= it (client-side; Chat API cannot filter on it), newest first; spaces without `lastActiveTime` dropped. `max_spaces` (default 0): opt-in auto-walk of pages, soft cap (see below); result sorted by `lastActiveTime`. With `active_since` the output says `Scanned X spaces, matched Y, skipped Z without lastActiveTime`; use `page_size=1000` to minimise requests. Invalid `active_since` gives an input error. Output lines now end with `lastActiveTime: ...` when present. |
+| `get_messages` | `max_messages` (default 0): opt-in auto-walk (soft cap, see below) with an exact `Next page token`. Output adds `[sender: users/{id} (HUMAN\|BOT)]`, `[thread: ...]` for every threaded message (upstream: replies only), `[mentions: users/{id} (Name), users/all (@all)]` from USER_MENTION annotations. Message resource name is the existing `(Message ID: spaces/S/messages/M)` line. |
 | `get_my_chat_user` (new) | Your own `users/{id}` (+ name, email) from People API `people/me` (same numeric id as Chat `users/{id}`). Scope `contacts.readonly` - already part of `--permissions chat:readonly`. In the `extended` tier. |
+
+**`pageSize` and caps (review m-2):** the Chat API expects the same parameters on every page of a
+pagination, so `pageSize` is constant. A client-side trim of the last page would make the
+continuation token skip the trimmed items, so `max_spaces` / `max_messages` are SOFT caps: paging
+stops after the page that reaches the cap, which may return up to `page_size - 1` extra items, and
+the `Next page token` stays exact. **Loop guard (m-3):** if the API returns a `nextPageToken`
+already seen in this call (or equal to the incoming `page_token`), paging stops and the output
+contains a `WARNING: ... same nextPageToken ...` line; the looping token is not offered.
 
 **Pagination choice:** upstream is page-by-page (the model passes `page_token`). Defaults stay
 identical, so upstream callers are unaffected. Auto-walk is opt-in (`max_spaces`, `max_messages`,
@@ -36,6 +44,16 @@ Caveats: with `active_since`/`max_spaces` over unnamed DMs/groups, upstream nami
 member lookups per unnamed space, but only for spaces that survive the `active_since` filter.
 Not verified on a real account (PO): `people/me` id == `[sender: users/{id}]` of your own
 message; >1000 spaces; deep link format (spike section 7, not attempted).
+
+## Known limitations
+
+- A mention added by EDITING an older message inside the window is not found by a
+  `createTime` filter (the message's `createTime` is older than the window). Also, `lastActiveTime`
+  filtering assumes it moves on new messages (including thread replies); to be confirmed on the
+  real account in KAN-46.
+- Spaces without `lastActiveTime` (normally spaces with no messages) are dropped by
+  `active_since`; their number is reported in the `Scanned ... skipped ...` line.
+- Deep link format for a message was not investigated.
 
 ## Tests
 

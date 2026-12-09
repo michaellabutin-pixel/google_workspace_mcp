@@ -80,7 +80,7 @@ async def test_list_spaces_default_is_single_page_like_upstream():
 
 
 @pytest.mark.asyncio
-async def test_list_spaces_max_spaces_walks_pages_and_returns_exact_token():
+async def test_list_spaces_max_spaces_is_soft_cap_with_constant_page_size():
     service, calls = _paged_spaces_service(
         [
             {"spaces": [_space(1), _space(2)], "nextPageToken": "T2"},
@@ -91,9 +91,9 @@ async def test_list_spaces_max_spaces_walks_pages_and_returns_exact_token():
     result = await _list(service, page_size=2, max_spaces=3)
 
     assert [c.get("pageToken") for c in calls] == [None, "T2"]
-    assert [c["pageSize"] for c in calls] == [2, 1]
-    assert "Found 3 Chat spaces" in result
-    assert "Next page token: T3" in result
+    assert [c["pageSize"] for c in calls] == [2, 2]  # constant, never shrunk
+    assert "Found 3 Chat spaces" in result  # whole last page is kept
+    assert "Next page token: T3" in result  # token is exact: nothing dropped
 
 
 @pytest.mark.asyncio
@@ -268,10 +268,10 @@ async def test_get_messages_max_messages_caps_total_and_returns_token(mock_resol
         max_messages=5,
     )
 
-    # second request only asks for what is still needed -> token stays exact
-    assert [c["pageSize"] for c in calls] == [3, 2]
+    # pageSize is constant; the page that reaches the cap is returned whole
+    # (soft cap), so the token continues exactly after the last shown message.
+    assert [c["pageSize"] for c in calls] == [3, 3]
     assert "spaces/S/messages/M4" in result
-    assert "spaces/S/messages/M5" not in result
     assert "Next page token: T3" in result
 
 
@@ -449,3 +449,240 @@ def test_get_my_chat_user_is_in_tool_tiers():
     with open("core/tool_tiers.yaml") as f:
         tiers = yaml.safe_load(f)
     assert "get_my_chat_user" in tiers["chat"]["extended"]
+
+
+# ---------------------------------------------------------------------------
+# Review fixes: m-1 stats line, m-2 constant pageSize, m-3 token loop,
+# m-4 boundary/timezone/edge tests, N-1 input error
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_list_spaces_active_since_reports_scanned_matched_skipped():
+    service, _ = _paged_spaces_service(
+        [
+            {
+                "spaces": [
+                    _space(1, last_active="2026-12-08T00:00:00Z"),
+                    _space(2, last_active="2020-01-01T00:00:00Z"),
+                    _space(3, last_active=None),
+                    _space(4, last_active=None),
+                ]
+            }
+        ]
+    )
+
+    result = await _list(service, active_since="2026-12-07T00:00:00Z")
+
+    assert "Scanned 4 spaces, matched 1, skipped 2 without lastActiveTime" in result
+
+
+@pytest.mark.asyncio
+async def test_list_spaces_stats_line_also_when_nothing_matches():
+    service, _ = _paged_spaces_service(
+        [
+            {
+                "spaces": [
+                    _space(1, last_active="2020-01-01T00:00:00Z"),
+                    _space(2, last_active=None),
+                ]
+            }
+        ]
+    )
+
+    result = await _list(service, active_since="2026-12-07T00:00:00Z")
+
+    assert result.startswith("No Chat spaces found")
+    assert "Scanned 2 spaces, matched 0, skipped 1 without lastActiveTime" in result
+
+
+@pytest.mark.asyncio
+async def test_list_spaces_without_active_since_has_no_stats_line():
+    service, _ = _paged_spaces_service([{"spaces": [_space(1)]}])
+
+    assert "Scanned" not in await _list(service, max_spaces=5)
+
+
+@pytest.mark.asyncio
+async def test_list_spaces_boundary_equal_to_active_since_is_included():
+    service, _ = _paged_spaces_service(
+        [
+            {
+                "spaces": [
+                    _space(1, last_active="2026-12-07T10:00:00Z"),  # equal
+                    _space(2, last_active="2026-12-07T09:59:59.999999Z"),  # just before
+                ]
+            }
+        ]
+    )
+
+    result = await _list(service, active_since="2026-12-07T10:00:00Z")
+
+    assert "spaces/S1" in result and "spaces/S2" not in result
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "active_since,included",
+    [
+        ("2026-12-07T10:00:00", True),  # no offset = UTC; equal
+        ("2026-12-07T13:00:00+03:00", True),  # == 10:00Z
+        ("2026-12-07T10:00:01", False),  # no offset, 1 s later
+        ("2026-12-07T10:00:01+00:00", False),
+        ("2026-12-07T12:00:01+03:00", True),  # 09:00:01Z, earlier than the space
+    ],
+)
+async def test_list_spaces_active_since_offsets(active_since, included):
+    service, _ = _paged_spaces_service(
+        [{"spaces": [_space(1, last_active="2026-12-07T10:00:00Z")]}]
+    )
+
+    result = await _list(service, active_since=active_since)
+
+    assert ("spaces/S1" in result) is included
+
+
+@pytest.mark.asyncio
+async def test_list_spaces_active_since_with_max_spaces_stops_and_filters():
+    service, calls = _paged_spaces_service(
+        [
+            {
+                "spaces": [
+                    _space(1, last_active="2026-12-08T00:00:00Z"),
+                    _space(2, last_active="2020-01-01T00:00:00Z"),
+                ],
+                "nextPageToken": "T2",
+            },
+            {
+                "spaces": [_space(3, last_active="2026-12-09T00:00:00Z")],
+                "nextPageToken": "T3",
+            },
+            {"spaces": [_space(4)]},
+        ]
+    )
+
+    result = await _list(
+        service, page_size=2, max_spaces=3, active_since="2026-12-07T00:00:00Z"
+    )
+
+    assert len(calls) == 2  # stops once 3 spaces were scanned
+    assert "Scanned 3 spaces, matched 2, skipped 0" in result
+    assert result.index("spaces/S3") < result.index("spaces/S1")
+    assert "Next page token: T3" in result
+
+
+@pytest.mark.asyncio
+async def test_list_spaces_empty_page_with_token_mid_walk_is_followed():
+    service, calls = _paged_spaces_service(
+        [
+            {"nextPageToken": "T2"},  # empty page, more to come
+            {"spaces": [_space(1)]},
+        ]
+    )
+
+    result = await _list(service, active_since="2026-01-01T00:00:00Z")
+
+    assert len(calls) == 2
+    assert "spaces/S1" in result
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad", ["yesterday", "2026-13-45T00:00:00Z", "12/07/2026"])
+async def test_list_spaces_invalid_active_since_is_user_input_error(bad):
+    from core.utils import UserInputError
+
+    service, calls = _paged_spaces_service([{"spaces": []}])
+
+    with pytest.raises(UserInputError) as exc:
+        await _list(service, active_since=bad)
+
+    assert "active_since" in str(exc.value) and bad in str(exc.value)
+    assert calls == []  # fails before any API call
+
+
+@pytest.mark.asyncio
+async def test_list_spaces_repeated_next_page_token_stops_with_warning():
+    service, calls = _paged_spaces_service(
+        [
+            {"spaces": [_space(1)], "nextPageToken": "T2"},
+            {"spaces": [_space(2)], "nextPageToken": "T2"},  # same token again
+            {"spaces": [_space(3)]},  # must never be requested
+        ]
+    )
+
+    result = await _list(service, max_spaces=100)
+
+    assert len(calls) == 2
+    assert "WARNING" in result and "same nextPageToken" in result
+    assert "spaces/S1" in result and "spaces/S2" in result
+    assert "Next page token" not in result  # the looping token is not offered
+
+
+@pytest.mark.asyncio
+async def test_list_spaces_token_equal_to_incoming_page_token_is_a_loop():
+    service, calls = _paged_spaces_service(
+        [{"spaces": [_space(1)], "nextPageToken": "T1"}]
+    )
+
+    result = await _list(service, page_token="T1", max_spaces=100)
+
+    assert len(calls) == 1
+    assert "WARNING" in result
+
+
+@pytest.mark.asyncio
+@patch("gchat.chat_tools._resolve_sender", new_callable=AsyncMock)
+async def test_get_messages_repeated_next_page_token_stops_with_warning(mock_resolve):
+    mock_resolve.return_value = "Test User"
+    service, calls = _paged_messages_service(
+        [
+            {"messages": _msgs(0, 2), "nextPageToken": "T2"},
+            {"messages": _msgs(2, 4), "nextPageToken": "T2"},
+            {"messages": _msgs(4, 6)},
+        ]
+    )
+
+    from gchat.chat_tools import get_messages
+
+    result = await _unwrap(get_messages)(
+        chat_service=service,
+        people_service=Mock(),
+        user_google_email="t@e.com",
+        space_id="spaces/S",
+        max_messages=100,
+    )
+
+    assert len(calls) == 2
+    assert "WARNING" in result and "same nextPageToken" in result
+    assert "spaces/S/messages/M3" in result
+    assert "Next page token" not in result
+
+
+@pytest.mark.asyncio
+@patch("gchat.chat_tools._resolve_sender", new_callable=AsyncMock)
+async def test_get_messages_page_size_constant_and_empty_mid_page_followed(
+    mock_resolve,
+):
+    mock_resolve.return_value = "Test User"
+    service, calls = _paged_messages_service(
+        [
+            {"messages": _msgs(0, 2), "nextPageToken": "T2"},
+            {"nextPageToken": "T3"},  # empty page with token mid-walk
+            {"messages": _msgs(2, 3)},
+        ]
+    )
+
+    from gchat.chat_tools import get_messages
+
+    result = await _unwrap(get_messages)(
+        chat_service=service,
+        people_service=Mock(),
+        user_google_email="t@e.com",
+        space_id="spaces/S",
+        page_size=2,
+        max_messages=100,
+    )
+
+    assert [c["pageSize"] for c in calls] == [2, 2, 2]
+    assert [c.get("pageToken") for c in calls] == [None, "T2", "T3"]
+    assert "spaces/S/messages/M2" in result

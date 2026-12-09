@@ -2,7 +2,7 @@
 
 import re
 from datetime import datetime, timezone
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 
 def parse_rfc3339(value: str) -> datetime:
@@ -31,12 +31,16 @@ def space_last_active(space: dict) -> Optional[datetime]:
         return None
 
 
-def filter_and_sort_spaces(spaces: List[dict], since: Optional[datetime]) -> List[dict]:
-    """Keep spaces active at/after ``since`` (all if None); newest lastActiveTime first.
+def filter_and_sort_spaces(
+    spaces: List[dict], since: Optional[datetime]
+) -> Tuple[List[dict], int]:
+    """Keep spaces active at/after ``since`` (all if None); newest first.
 
-    Spaces without a parsable lastActiveTime are dropped when ``since`` is set and
-    sorted last otherwise.
+    Returns ``(spaces, skipped)`` where ``skipped`` is the number of scanned spaces
+    without a parsable lastActiveTime (dropped when ``since`` is set, sorted last
+    otherwise). The boundary is inclusive: lastActiveTime == since is kept.
     """
+    skipped = sum(1 for s in spaces if space_last_active(s) is None)
     if since is not None:
         spaces = [
             s
@@ -44,7 +48,8 @@ def filter_and_sort_spaces(spaces: List[dict], since: Optional[datetime]) -> Lis
             if (last := space_last_active(s)) is not None and last >= since
         ]
     oldest = datetime.min.replace(tzinfo=timezone.utc)
-    return sorted(spaces, key=lambda s: space_last_active(s) or oldest, reverse=True)
+    ordered = sorted(spaces, key=lambda s: space_last_active(s) or oldest, reverse=True)
+    return ordered, skipped
 
 
 def extract_mentions(msg: dict) -> List[str]:
