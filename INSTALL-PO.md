@@ -41,8 +41,9 @@ Redirect URI default `http://localhost:8000/oauth2callback` (keep it as it was i
    stop and report it.
 6. **Check there are no write tools.** Start a new conversation, open the tools list of the
    extension (the "+" / connectors menu > the extension). Expected: `list_spaces`,
-   `get_messages`, `search_messages`, `get_my_chat_user`, `download_chat_attachment`, plus the
-   auth tool(s) `start_google_auth`. NOT expected: `send_message`, `create_reaction`,
+   `get_messages`, `search_messages`, `get_my_chat_user`, `download_chat_attachment` (saves an
+   attachment to local disk, does not write to Chat) and `start_google_auth` - 6 tools in total
+   (verified by a stdio `tools/list`). NOT expected: `send_message`, `create_reaction`,
    or anything from Gmail/Drive/Docs/Calendar/Sheets/Slides/Forms/Tasks. Any such tool = stop, report.
 7. **Manual checks** (from the QA report KAN-45, "Left for PO"), see below.
 8. **Rollback.** Settings > Extensions: disable/uninstall `...chat-ro-fork`, enable the old
